@@ -182,18 +182,25 @@ export function useJobPoller() {
   const intervalRef = useRef(null);
 
   const pollJob = useCallback((jobId, onComplete) => {
+    const stopPolling = () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+    };
+
     intervalRef.current = setInterval(async () => {
       try {
         const result = await call(`/jobs/${jobId}`);
         if (result) {
           setJob(result);
           if (result.status === "success" || result.status === "failed") {
-            clearInterval(intervalRef.current);
+            stopPolling();
             onComplete?.(result);
           }
         }
       } catch {
-        clearInterval(intervalRef.current);
+        stopPolling();
       }
     }, 1500);
   }, [call]);

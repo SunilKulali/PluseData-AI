@@ -50,28 +50,69 @@ export default function AutoProcess() {
   const [chatLoading, setChatLoading] = useState(false);
   const pollIntervalRef = useRef(null);
 
+  const stopPolling = () => {
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+  };
+
   const handleToggleChat = () => setChatOpen((prev) => !prev);
 
-  const handleSendChat = () => {
+  const handleSendChat = async () => {
     const message = chatInput.trim();
     if (!message) return;
 
     const userMessage = { id: Date.now(), role: "user", text: message };
+    const history = chatMessages.map((msg) => ({
+      role: msg.role,
+      content: msg.text,
+    }));
+
     setChatMessages((prev) => [...prev, userMessage]);
     setChatInput("");
     setChatLoading(true);
 
-    setTimeout(() => {
+    try {
+      const res = await fetch(getApiUrl("/chat"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message,
+          history: [...history, { role: "user", content: message }],
+        }),
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => null);
+        throw new Error(errorData?.detail || "The assistant could not respond right now.");
+      }
+
+      const data = await res.json();
+      const assistantText = data?.response || "The assistant returned an empty response.";
+
       setChatMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           role: "ai",
-          text: "I can help you understand your dataset, suggest cleaning improvements, and guide dashboard generation.",
+          text: assistantText,
         },
       ]);
+    } catch (err) {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: "ai",
+          text: `Sorry, I couldn't reach the assistant. ${err.message}`,
+        },
+      ]);
+    } finally {
       setChatLoading(false);
-    }, 900);
+    }
   };
 
   // Poll for job status
@@ -86,9 +127,11 @@ export default function AutoProcess() {
         const status = await res.json();
         setJobStatus(status);
 
-        // Stop polling when complete or failed
+        // Stop polling immediately when the backend reports a terminal state.
         if (status.status === "completed" || status.status === "failed") {
+          stopPolling();
           setIsPolling(false);
+          return;
         }
       } catch (err) {
         console.error("Polling error:", err);
@@ -100,9 +143,7 @@ export default function AutoProcess() {
     pollIntervalRef.current = setInterval(poll, 1000);
 
     return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
+      stopPolling();
     };
   }, [jobId, isPolling]);
 
