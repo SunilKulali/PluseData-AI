@@ -1,0 +1,98 @@
+# PulseData AI
+# .env files and user-uploaded data files (such as .csv and .xlsx) are intentionally ignored
+# because they may contain API keys, secrets, or real user data and should never be committed.
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+*.env
+config/secrets.py
+secrets.py
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+build/
+dist/
+develop-eggs/
+pip-wheel-metadata/
+*.egg
+venv/
+.venv/
+env/
+ENV/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.pytype/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# FastAPI / app runtime
+*.log
+logs/
+*.pid
+coverage/
+.coverage
+htmlcov/
+
+# User uploads and sensitive data
+uploads/
+data/uploads/
+temp_uploads/
+user_data/
+*.csv
+*.xlsx
+*.xls
+*.jsonl
+*.parquet
+*.tsv
+
+# FAISS / vector / embeddings artifacts
+faiss_index/
+vector_store/
+embeddings_cache/
+*.faiss
+*.index
+
+# Jupyter / notebooks
+*.ipynb
+
+# Node / Frontend (Vite + React)
+node_modules/
+frontend/node_modules/
+dist/
+build/
+.next/
+.nuxt/
+.cache/
+.parcel-cache/
+*.tsbuildinfo
+
+# Docker
+docker-compose.override.yml
+docker-compose.*.local.yml
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local database / sqlite (if used locally)
+*.sqlite
+*.sqlite3
+*.db
+
+# Temporary files
+tmp/
+temp/

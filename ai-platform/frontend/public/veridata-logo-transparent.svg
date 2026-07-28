@@ -1,0 +1,18 @@
+<svg width="1600" height="600" viewBox="0 0 1600 600" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="brandGradient" x1="220" y1="220" x2="860" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#14B8A6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(180 120)">
+    <circle cx="96" cy="96" r="88" fill="#F8FAFC" fill-opacity="0.04"/>
+    <path d="M96 28C76 28 57 37 45 50C33 63 27 80 27 96C27 112 33 129 45 142C57 155 76 164 96 164C116 164 135 155 147 142C159 129 165 112 165 96C165 80 159 63 147 50C135 37 116 28 96 28Z" fill="none" stroke="url(#brandGradient)" stroke-width="10"/>
+    <path d="M69 96L87 114L128 72" stroke="url(#brandGradient)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(390 170)">
+    <text x="0" y="0" fill="#0F172A" font-family="Inter, Poppins, 'Segoe UI', sans-serif" font-size="92" font-weight="700" letter-spacing="-0.03em">Veridata</text>
+    <rect x="2" y="118" width="410" height="8" rx="4" fill="url(#brandGradient)"/>
+    <text x="0" y="170" fill="#64748B" font-family="Inter, Poppins, 'Segoe UI', sans-serif" font-size="28" font-weight="500" letter-spacing="0.14em">AI-POWERED DATA INTELLIGENCE</text>
+  </g>
+</svg>

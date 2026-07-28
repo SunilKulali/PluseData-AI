@@ -1,0 +1,41 @@
+<svg width="1600" height="900" viewBox="0 0 1600 900" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1600" height="900" rx="36" fill="#0F0F1A"/>
+  <defs>
+    <linearGradient id="brandGradient" x1="220" y1="220" x2="860" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#14B8A6"/>
+    </linearGradient>
+    <linearGradient id="brandGradientSoft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C8BFF"/>
+      <stop offset="1" stop-color="#34D8C5"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="90" y="90" width="1420" height="720" rx="28" fill="#111225" stroke="#1F2743"/>
+
+  <g transform="translate(180 180)">
+    <circle cx="96" cy="96" r="88" fill="url(#brandGradientSoft)" fill-opacity="0.12"/>
+    <path d="M96 28C76 28 57 37 45 50C33 63 27 80 27 96C27 112 33 129 45 142C57 155 76 164 96 164C116 164 135 155 147 142C159 129 165 112 165 96C165 80 159 63 147 50C135 37 116 28 96 28Z" fill="none" stroke="url(#brandGradient)" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M69 96L87 114L128 72" stroke="url(#brandGradient)" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M60 126C66.6667 118.667 76 115 88 115C100 115 107.333 118.667 112 126" stroke="#34D8C5" stroke-width="6" stroke-linecap="round"/>
+    <path d="M56 82C67.3333 76.6667 76.6667 74 84 74C91.3333 74 100 76.6667 108 82" stroke="#7C8BFF" stroke-width="6" stroke-linecap="round"/>
+  </g>
+
+  <g transform="translate(390 230)">
+    <text x="0" y="0" fill="#F8FAFC" font-family="Inter, Poppins, 'Segoe UI', sans-serif" font-size="92" font-weight="700" letter-spacing="-0.03em">Veridata</text>
+    <rect x="2" y="118" width="410" height="8" rx="4" fill="url(#brandGradient)" fill-opacity="0.75"/>
+    <text x="0" y="170" fill="#94A3B8" font-family="Inter, Poppins, 'Segoe UI', sans-serif" font-size="28" font-weight="500" letter-spacing="0.14em">AI-POWERED DATA INTELLIGENCE</text>
+  </g>
+
+  <g transform="translate(240 560)">
+    <rect x="0" y="0" width="1120" height="180" rx="30" fill="#131730" stroke="#232A4C"/>
+    <g transform="translate(56 36)">
+      <circle cx="54" cy="54" r="44" fill="url(#brandGradientSoft)" fill-opacity="0.14"/>
+      <path d="M54 20C39.64 20 28 31.64 28 46C28 60.36 39.64 72 54 72C68.36 72 80 60.36 80 46C80 31.64 68.36 20 54 20Z" fill="none" stroke="url(#brandGradient)" stroke-width="8"/>
+      <path d="M40 46L50 56L68 36" stroke="url(#brandGradient)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M36 60C40.6667 54.6667 46.6667 52 54 52C61.3333 52 67.3333 54.6667 72 60" stroke="#34D8C5" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <text x="170" y="78" fill="#F8FAFC" font-family="Inter, Poppins, 'Segoe UI', sans-serif" font-size="54" font-weight="700" letter-spacing="-0.02em">Veridata</text>
+    <text x="170" y="120" fill="#94A3B8" font-family="Inter, Poppins, 'Segoe UI', sans-serif" font-size="24" font-weight="500">Verified data intelligence for modern teams</text>
+  </g>
+</svg>

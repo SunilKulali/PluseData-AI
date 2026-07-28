@@ -1,0 +1,91 @@
+version: "3.9"
+
+services:
+  # ─────────────────────────────────────────────────────────────
+  # PostgreSQL Database
+  # ─────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: dataintel_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: dataintel
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - dataintel_net
+
+  # ─────────────────────────────────────────────────────────────
+  # FastAPI Backend
+  # ─────────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dataintel_backend
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:password@postgres:5432/dataintel
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - FAISS_INDEX_PATH=/app/faiss_index
+      - UPLOAD_DIR=/app/uploads
+      - OUTPUT_DIR=/app/outputs
+      - LOG_LEVEL=info
+    ports:
+      - "8000:8000"
+    volumes:
+      - faiss_data:/app/faiss_index
+      - upload_data:/app/uploads
+      - output_data:/app/outputs
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - dataintel_net
+    restart: unless-stopped
+
+  # ─────────────────────────────────────────────────────────────
+  # React Frontend (Nginx)
+  # ─────────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: dataintel_frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - dataintel_net
+    restart: unless-stopped
+
+  # ─────────────────────────────────────────────────────────────
+  # Redis (for production session store + task queue)
+  # ─────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: dataintel_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - dataintel_net
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  faiss_data:
+  upload_data:
+  output_data:
+
+networks:
+  dataintel_net:
+    driver: bridge
