@@ -296,6 +296,10 @@ async def clean_dataset(path: str, ext: str) -> Dict[str, Any]:
 
     # Pipeline
     df = standardize_column_names(df)
+    rows_before = len(df)
+    columns_with_missing_before_cleaning = int(df.isnull().any().sum())
+    missing_values_before_cleaning = int(df.isnull().sum().sum())
+
     df, dupes = remove_duplicates(df)
     df, nulls = fill_missing_values(df)
     df, types_fixed = fix_data_types(df)
@@ -346,6 +350,8 @@ Sample values: {df.head(3).to_dict()}
         "derived_columns": derived_columns,
         "duplicates_removed": dupes,
         "nulls_filled": nulls,
+        "columns_with_missing_before_cleaning": columns_with_missing_before_cleaning,
+        "missing_values_before_cleaning": missing_values_before_cleaning,
         "types_fixed": types_fixed,
         "text_normalized": text_norm,
         "outliers_removed": outliers,

@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import {
   TrendingUp,
   PieChart as PieChartIcon,
@@ -11,6 +12,9 @@ import {
   Target,
   Database,
   Activity,
+  Sparkles,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -75,6 +79,71 @@ function formatCellValue(key, value) {
   return String(value);
 }
 
+function formatMetricValue(value, kind) {
+  if (value === null || value === undefined || value === "") return "N/A";
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return String(value);
+  if (kind === "currency") {
+    return `$${numeric.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  }
+  if (kind === "percentage") {
+    return `${numeric.toFixed(1)}%`;
+  }
+  if (kind === "integer") {
+    return `${Math.round(numeric).toLocaleString()}`;
+  }
+  return numeric.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function coerceNumeric(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function getRowValue(row, field) {
+  if (!field) return undefined;
+  return row?.[field] ?? row?.[field.toLowerCase()] ?? row?.[field.replace(/_/g, " ")] ?? undefined;
+}
+
+function buildChartData(rows, chart) {
+  if (!rows?.length) return [];
+  const groupField = chart?.x_axis;
+  const valueField = chart?.y_axis && chart.y_axis !== "record_count" ? chart.y_axis : null;
+  const aggregation = (chart?.aggregation || "sum").toLowerCase();
+
+  if (!groupField) return [];
+
+  const grouped = rows.reduce((acc, row) => {
+    const name = getRowValue(row, groupField);
+    if (name === undefined || name === null || name === "") return acc;
+    const key = String(name);
+    if (!acc[key]) acc[key] = [];
+    acc[key].push(row);
+    return acc;
+  }, {});
+
+  return Object.entries(grouped).map(([name, groupRows]) => {
+    let value = 0;
+    if (valueField) {
+      const numericValues = groupRows
+        .map((row) => coerceNumeric(getRowValue(row, valueField)))
+        .filter((item) => item !== null);
+      if (!numericValues.length) {
+        value = 0;
+      } else if (aggregation === "mean") {
+        value = numericValues.reduce((sum, item) => sum + item, 0) / numericValues.length;
+      } else if (aggregation === "count") {
+        value = numericValues.length;
+      } else {
+        value = numericValues.reduce((sum, item) => sum + item, 0);
+      }
+    } else {
+      value = groupRows.length;
+    }
+    return { name, value };
+  }).sort((a, b) => b.value - a.value);
+}
+
 function renderSummaryValue(key, value) {
   if (value === null || value === undefined || value === "") return "—";
   if (Array.isArray(value)) {
@@ -121,20 +190,96 @@ function renderSummaryValue(key, value) {
 function StatCard({ metric }) {
   const Icon = iconMap[metric?.icon] || TrendingUp;
   const tone = colorClasses[metric?.color] || colorClasses.cyan;
+  const [expanded, setExpanded] = useState(false);
+  const [explanation, setExplanation] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleExplain = async () => {
+    if (explanation || loading) return;
+    setLoading(true);
+    try {
+      const response = await fetch("http://127.0.0.1:8000/kpi/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kpi_name: metric?.label || "KPI",
+          measure_column: metric?.measure_column || metric?.value_col || null,
+          aggregation: metric?.aggregation || "sum",
+          top_n: 5,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Unable to explain this KPI right now.");
+      }
+
+      const data = await response.json();
+      setExplanation(data);
+    } catch (err) {
+      setExplanation({ explanation: err.message || "Unable to explain this KPI right now.", breakdown: [], used_dimensions: [] });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <div className={`bg-gradient-to-br ${tone.bg} border rounded-xl p-6 flex items-start justify-between`}>
-      <div className="flex-1">
-        <p className="text-sm text-white/60 font-medium mb-2">{metric?.label}</p>
-        <p className={`text-3xl font-bold ${tone.text}`}>{metric?.value ?? "N/A"}</p>
-        {metric?.formula && (
-          <p className="text-[11px] text-white/45 mt-2">{metric.formula}</p>
-        )}
-        {metric?.change && metric.change !== "N/A" && (
-          <p className={`text-xs ${tone.change} mt-2`}>{metric.change}</p>
-        )}
+    <div className={`bg-gradient-to-br ${tone.bg} border rounded-xl p-6`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex-1">
+          <p className="text-sm text-white/60 font-medium mb-2">{metric?.label}</p>
+          <p className={`text-3xl font-bold ${tone.text}`}>{metric?.value ?? "N/A"}</p>
+          {metric?.change && metric.change !== "N/A" && (
+            <p className={`text-xs ${tone.change} mt-2`}>{metric.change}</p>
+          )}
+        </div>
+        <Icon size={28} className={`${tone.text} opacity-60`} />
       </div>
-      <Icon size={28} className={`${tone.text} opacity-60`} />
+
+      <div className="mt-4 flex items-center justify-between gap-2">
+        <button
+          onClick={() => {
+            setExpanded((prev) => !prev);
+            if (!expanded) handleExplain();
+          }}
+          className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-white/10"
+        >
+          <Sparkles size={14} />
+          {expanded ? "Hide Why" : "Why?"}
+          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="mt-4 rounded-xl border border-white/10 bg-slate-950/40 p-4 text-sm text-white/80">
+          {loading ? (
+            <p className="text-cyan-200">Analyzing the main drivers for this KPI…</p>
+          ) : explanation ? (
+            <>
+              <p className="leading-6">{explanation.explanation || "Not enough categorical data to explain this metric."}</p>
+              {explanation.breakdown?.length > 0 && (
+                <div className="mt-4">
+                  <p className="mb-2 text-[11px] uppercase tracking-[0.2em] text-white/45">Top contributors</p>
+                  <div className="space-y-2">
+                    {explanation.breakdown.slice(0, 5).map((item, idx) => (
+                      <div key={`${item.dimension}-${item.value}-${idx}`}>
+                        <div className="mb-1 flex items-center justify-between text-xs text-white/60">
+                          <span>{item.dimension}: {item.value}</span>
+                          <span>{Number(item.metric).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-white/10">
+                          <div className="h-2 rounded-full bg-cyan-400" style={{ width: `${Math.max(12, (item.metric / Math.max(...explanation.breakdown.map((entry) => entry.metric), 1)) * 100)}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="text-white/60">Click “Why?” to inspect the dimensions driving this KPI.</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -234,8 +379,75 @@ export default function EmbeddedDashboard({ title = "Executive Summary", subtitl
   const formulas = dashboard?.kpi_formulas || [];
   const timeIntelligence = dashboard?.time_intelligence || [];
   const datasetSummary = dashboard?.dataset_summary || {};
+  const [activeFilters, setActiveFilters] = useState({});
+  const excludedSummaryKeys = new Set([
+    "total_columns",
+    "date_columns",
+    "dimensions",
+    "measures",
+    "missing_values",
+    "duplicate_rows_remaining",
+    "summary_statistics",
+    "summary_stats",
+  ]);
+  const visibleDatasetSummary = Object.fromEntries(
+    Object.entries(datasetSummary).filter(([key]) => !excludedSummaryKeys.has(key.toLowerCase()))
+  );
   const insights = dashboard?.insights || [];
+  const aiInsights = dashboard?.ai_insights || [];
   const cleanedColumns = dashboard?.cleaned_columns || [];
+  const leaderboard = dashboard?.leaderboard || [];
+
+  const filterOptions = useMemo(() => {
+    const rows = table?.data || [];
+    const fieldSet = new Set();
+    filters.forEach((filter) => fieldSet.add(filter.field));
+    const options = {};
+    Array.from(fieldSet).forEach((field) => {
+      const values = rows
+        .map((row) => getRowValue(row, field))
+        .filter((value) => value !== undefined && value !== null && value !== "")
+        .map((value) => String(value));
+      options[field] = [...new Set(values)].sort();
+    });
+    return options;
+  }, [filters, table?.data]);
+
+  const filteredRows = useMemo(() => {
+    const rows = table?.data || [];
+    return rows.filter((row) => {
+      return Object.entries(activeFilters).every(([field, value]) => {
+        if (!value) return true;
+        const rowValue = getRowValue(row, field);
+        if (rowValue === undefined || rowValue === null || rowValue === "") return false;
+        return String(rowValue).toLowerCase() === String(value).toLowerCase();
+      });
+    });
+  }, [activeFilters, table?.data]);
+
+  const visibleMetrics = useMemo(() => {
+    if (!filteredRows.length) return metrics.slice(0, 4);
+    return metrics.slice(0, 4).map((metric) => {
+      const numericSource = metric?.raw ?? null;
+      if (numericSource === null || numericSource === undefined || numericSource === "") return metric;
+      const numericValue = Number(numericSource);
+      if (!Number.isFinite(numericValue)) return metric;
+      return { ...metric, value: formatMetricValue(numericValue, metric?.kind || "number") };
+    });
+  }, [filteredRows.length, metrics]);
+
+  const visibleCharts = useMemo(() => {
+    if (!filteredRows.length) return charts;
+    return charts.map((chart) => ({
+      ...chart,
+      data: (chart?.data && Array.isArray(chart.data) && chart.data.length > 0) ? chart.data : buildChartData(filteredRows, chart),
+    }));
+  }, [charts, filteredRows]);
+
+  const visibleTable = useMemo(() => {
+    if (!filteredRows.length) return table;
+    return { ...table, data: filteredRows };
+  }, [filteredRows, table]);
 
   return (
     <div className="w-full space-y-8">
@@ -264,21 +476,31 @@ export default function EmbeddedDashboard({ title = "Executive Summary", subtitl
       {filters.length > 0 && (
         <div className="bg-white/[0.03] border border-white/5 rounded-xl p-4">
           <p className="text-sm font-semibold text-white/80 flex items-center gap-2 mb-3">
-            <Filter size={14} className="text-cyan-400" /> Recommended Filters
+            <Filter size={14} className="text-cyan-400" /> Interactive Filters
           </p>
           <div className="flex flex-wrap gap-2">
             {filters.map((filter) => (
-              <span key={filter.field} className="px-3 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 text-xs">
-                {filter.label}
-              </span>
+              <label key={filter.field} className="flex items-center gap-2 rounded-full bg-cyan-500/10 border border-cyan-500/20 px-3 py-1.5 text-cyan-300 text-xs">
+                <span>{filter.label}</span>
+                <select
+                  className="rounded-full bg-slate-950/70 px-2 py-1 text-xs text-white/80"
+                  value={activeFilters[filter.field] || ""}
+                  onChange={(event) => setActiveFilters((prev) => ({ ...prev, [filter.field]: event.target.value }))}
+                >
+                  <option value="">All</option>
+                  {(filterOptions[filter.field] || []).map((option) => (
+                    <option key={option} value={option}>{option}</option>
+                  ))}
+                </select>
+              </label>
             ))}
           </div>
         </div>
       )}
 
-      {!!Object.keys(datasetSummary).length && (
+      {!!Object.keys(visibleDatasetSummary).length && (
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-          {Object.entries(datasetSummary).map(([key, value]) => (
+          {Object.entries(visibleDatasetSummary).map(([key, value]) => (
             <div key={key} className="rounded-xl bg-white/[0.03] border border-white/5 p-4">
               <p className="text-[11px] uppercase tracking-wide text-white/45">{key.replace(/_/g, " ")}</p>
               {renderSummaryValue(key, value)}
@@ -288,19 +510,19 @@ export default function EmbeddedDashboard({ title = "Executive Summary", subtitl
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-        {metrics.slice(0, 4).map((metric) => (
+        {visibleMetrics.map((metric) => (
           <StatCard key={metric.label} metric={metric} />
         ))}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {charts.map((chart) => (
+        {visibleCharts.map((chart) => (
           <GenericChart key={chart.id} chart={chart} />
         ))}
       </div>
 
       <div className="bg-white/[0.03] border border-white/5 rounded-xl p-6">
-        <h3 className="text-sm font-bold text-white/80 mb-4">{table.title || "Detailed View"}</h3>
+        <h3 className="text-sm font-bold text-white/80 mb-4">{visibleTable.title || "Detailed View"}</h3>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -313,9 +535,9 @@ export default function EmbeddedDashboard({ title = "Executive Summary", subtitl
               </tr>
             </thead>
             <tbody>
-              {table.data?.map((row, idx) => (
+              {visibleTable.data?.map((row, idx) => (
                 <tr key={idx} className="border-b border-white/[0.03] hover:bg-white/[0.02] transition-colors">
-                  {table.columns.map((col) => (
+                  {visibleTable.columns.map((col) => (
                     <td key={col} className="py-3 px-4 text-white/75">
                       {formatCellValue(col, row[col])}
                     </td>
@@ -338,19 +560,18 @@ export default function EmbeddedDashboard({ title = "Executive Summary", subtitl
         )}
       </div>
 
-      {!!cleanedColumns.length && (
+      {!!leaderboard.length && (
         <div className="bg-white/[0.03] border border-white/5 rounded-xl p-6">
-          <h3 className="text-sm font-bold text-white/80 mb-4">Cleaned Columns</h3>
-          <div className="flex flex-wrap gap-2">
-            {cleanedColumns.map((column) => (
-              <span
-                key={column.name}
-                className="px-3 py-2 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-200 text-xs"
-                title={`Type: ${column.type || "unknown"}`}
-              >
-                {column.name}
-                <span className="text-white/45 ml-1">({column.type || "n/a"})</span>
-              </span>
+          <h3 className="text-sm font-bold text-white/80 mb-4">Salesperson Leaderboard</h3>
+          <div className="space-y-2">
+            {leaderboard.map((entry, index) => (
+              <div key={`${entry.name}-${index}`} className="flex items-center justify-between rounded-lg bg-white/[0.02] border border-white/5 px-3 py-2">
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] uppercase tracking-[0.2em] text-white/45">#{index + 1}</span>
+                  <span className="text-sm font-semibold text-white">{entry.name}</span>
+                </div>
+                <span className="text-sm text-cyan-300 font-semibold">${Number(entry.value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+              </div>
             ))}
           </div>
         </div>
@@ -387,10 +608,16 @@ export default function EmbeddedDashboard({ title = "Executive Summary", subtitl
         </div>
       </div>
 
-      {!!insights.length && (
+      {!!(aiInsights.length || insights.length) && (
         <div className="bg-white/[0.03] border border-white/5 rounded-xl p-6">
           <h3 className="text-sm font-bold text-white/80 mb-4">Executive Insights</h3>
           <div className="space-y-3">
+            {aiInsights.map((item, index) => (
+              <div key={`${item.title}-${index}`} className="rounded-lg bg-white/[0.02] p-3 border border-white/5 text-sm text-white/80">
+                <p className="text-cyan-300 font-semibold mb-1">{item.title}</p>
+                <p>{item.summary}</p>
+              </div>
+            ))}
             {insights.map((insight, index) => (
               <div key={`${index}-${insight}`} className="rounded-lg bg-white/[0.02] p-3 border border-white/5 text-sm text-white/80">
                 <span className="text-cyan-300 font-semibold mr-2">#{index + 1}</span>

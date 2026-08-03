@@ -23,6 +23,7 @@ import {
 import ChatbotIcon from "./ChatbotIcon";
 import { FileDropzone, ProgressBar } from "./ui";
 import { getApiUrl } from "../utils/api";
+import { saveLastProcessedDataset, clearLastProcessedDataset } from "../utils/lastDataset";
 
 const STEPS = [
   { id: "queued", label: "Queued", icon: Clock },
@@ -128,7 +129,21 @@ export default function AutoProcess() {
         setJobStatus(status);
 
         // Stop polling immediately when the backend reports a terminal state.
-        if (status.status === "completed" || status.status === "failed") {
+        if (status.status === "completed") {
+          saveLastProcessedDataset({
+            filename: status.filename || file?.name || "processed_dataset",
+            source: "quick-start",
+            jobId: status.id || jobId,
+            status: "ready",
+            processedAt: Date.now(),
+          });
+          stopPolling();
+          setIsPolling(false);
+          return;
+        }
+
+        if (status.status === "failed") {
+          clearLastProcessedDataset();
           stopPolling();
           setIsPolling(false);
           return;
@@ -174,6 +189,13 @@ export default function AutoProcess() {
 
       const data = await res.json();
       setJobId(data.job_id);
+      saveLastProcessedDataset({
+        filename: file.name,
+        source: "quick-start",
+        jobId: data.job_id,
+        status: "processing",
+        processedAt: Date.now(),
+      });
       setIsPolling(true);
     } catch (err) {
       console.error("Upload error:", err);
@@ -214,6 +236,7 @@ export default function AutoProcess() {
     setJobStatus(null);
     setError(null);
     setIsPolling(false);
+    clearLastProcessedDataset();
   };
 
   const currentStepIndex = jobStatus
@@ -408,6 +431,20 @@ export default function AutoProcess() {
                       <span>
                         {jobStatus.stats.validation.missing_values_pct.toFixed(1)}%
                       </span>
+                    </div>
+                    <div className="pt-2 mt-2 border-t border-white/10">
+                      <p className="text-[11px] leading-5 text-cyan-200/90">
+                        {(() => {
+                          const validation = jobStatus.stats.validation;
+                          const rows = validation.total_rows || 0;
+                          const missing = validation.missing_values_pct ?? 0;
+                          const score = validation.quality_score ?? 0;
+                          const duplicatesRemoved = validation.duplicates_removed || 0;
+                          const columnsWithMissing = validation.columns_with_missing_before_cleaning || 0;
+                          const confidenceLabel = score >= 95 ? "Excellent confidence" : score >= 85 ? "Strong confidence" : score >= 70 ? "Moderate confidence" : "Needs attention";
+                          return `Computed from ${rows.toLocaleString()} rows, ${missing.toFixed(1)}% missing, ${confidenceLabel.toLowerCase()}. ${duplicatesRemoved > 0 ? `${duplicatesRemoved.toLocaleString()} duplicate rows were removed and ${columnsWithMissing} columns had missing values before cleaning.` : "The dataset was cleaned without removing duplicates."}`;
+                        })()}
+                      </p>
                     </div>
                   </div>
                 </div>

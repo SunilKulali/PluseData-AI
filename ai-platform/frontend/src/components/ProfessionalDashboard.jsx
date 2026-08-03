@@ -6,7 +6,7 @@ import { ChevronDown, TrendingUp, DollarSign, BarChart3, PieChart as PieChartIco
  * Displays KPIs, filters, charts, and data tables
  */
 
-const KPICard = ({ label, value, format = "number", color = "cyan", icon: Icon }) => {
+const KPICard = ({ label, value, format = "number", color = "cyan", icon: Icon, reason }) => {
   const colors = {
     cyan: "from-cyan-500/20 border-cyan-500/30",
     blue: "from-blue-500/20 border-blue-500/30",
@@ -190,12 +190,28 @@ const DataTable = ({ title, columns, data, summary }) => {
 };
 
 export default function ProfessionalDashboard({ title = "Executive Summary", subtitle = "Data Analysis Report", data = null }) {
+  const validation = data?.stats?.validation;
+  const executiveSummary = data?.kpis?.executive_summary || data?.dashboard_payload?.executive_summary;
+  const confidenceText = validation
+    ? (() => {
+        const rows = validation.total_rows || 0;
+        const missing = validation.missing_values_pct ?? 0;
+        const score = validation.quality_score ?? 0;
+        const duplicatesRemoved = validation.duplicates_removed || 0;
+        const columnsWithMissing = validation.columns_with_missing_before_cleaning || 0;
+        const confidenceLabel = score >= 95 ? "Excellent confidence" : score >= 85 ? "Strong confidence" : score >= 70 ? "Moderate confidence" : "Needs attention";
+        return `Computed from ${rows.toLocaleString()} rows, ${missing.toFixed(1)}% missing, ${confidenceLabel.toLowerCase()}. ${duplicatesRemoved > 0 ? `${duplicatesRemoved.toLocaleString()} duplicate rows were removed and ${columnsWithMissing} columns had missing values before cleaning.` : "The dataset was cleaned without removing duplicates."}`;
+      })()
+    : "The dataset quality summary will appear here after processing is complete.";
+
   // Demo data
+  const backendKPIs = Array.isArray(data?.kpis) ? data.kpis : [];
   const demoKPIs = [
     { label: "Total Events", value: 48, color: "cyan", icon: BarChart3 },
     { label: "Unique Securities", value: 47, color: "blue", icon: TrendingUp },
     { label: "Total Financial Value", value: 1000000, format: "currency", color: "purple", icon: DollarSign },
   ];
+  const visibleKPIs = backendKPIs.length > 0 ? backendKPIs : demoKPIs;
 
   const eventStatusData = [
     { label: "Payment Released", value: 32, percentage: 65.31 },
@@ -249,9 +265,29 @@ export default function ProfessionalDashboard({ title = "Executive Summary", sub
 
       {/* KPI Cards */}
       <div className="flex gap-4 overflow-x-auto pb-2">
-        {demoKPIs.map((kpi, idx) => (
-          <KPICard key={idx} {...kpi} />
+        {visibleKPIs.map((kpi, idx) => (
+          <KPICard
+            key={kpi.name || kpi.label || idx}
+            label={kpi.label || kpi.name}
+            value={kpi.raw ?? kpi.value}
+            format={kpi.kind === "currency" ? "currency" : kpi.kind === "percentage" ? "number" : "number"}
+            color={kpi.color || "cyan"}
+            icon={kpi.icon === "DollarSign" ? DollarSign : kpi.icon === "BarChart3" ? BarChart3 : kpi.icon === "TrendingUp" ? TrendingUp : BarChart3}
+            reason={kpi.reason}
+          />
         ))}
+      </div>
+
+      {executiveSummary && (
+        <div className="rounded-xl border border-cyan-400/20 bg-cyan-500/10 px-4 py-3 text-sm text-cyan-50/90 shadow-sm">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-cyan-200/70">Executive summary</p>
+          <p className="mt-1 leading-6">“{executiveSummary}”</p>
+        </div>
+      )}
+
+      <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-500/10 px-3 py-1.5 text-sm text-cyan-100/90">
+        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+        <span>{confidenceText}</span>
       </div>
 
       {/* Filters */}

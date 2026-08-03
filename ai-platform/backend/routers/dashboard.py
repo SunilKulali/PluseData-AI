@@ -37,6 +37,7 @@ async def generate_dashboard():
         pbix_path = generate_pbix(df, dashboard_payload)
         _session["pbix_path"] = pbix_path
         _session["dashboard_payload"] = dashboard_payload
+        _session["df"] = df
         return {"status": "success", **dashboard_payload, "dashboard_ready": True}
     except Exception as e:
         logger.error(f"Dashboard generation failed: {e}")

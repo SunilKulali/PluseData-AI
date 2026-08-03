@@ -21,6 +21,7 @@ from langchain_openai import OpenAIEmbeddings, ChatOpenAI
 from langchain.chains import ConversationalRetrievalChain
 from langchain.memory import ConversationBufferWindowMemory
 from langchain.prompts import PromptTemplate
+from openai import OpenAI
 
 from config import settings
 
@@ -306,11 +307,13 @@ class RAGService:
         if not self.chain:
             if self.fallback_dataframe is not None or self.fallback_text is not None:
                 return self._fallback_answer(message)
+            # When the RAG chain is not available, avoid echoing the user's message
+            # back inside the returned text. Return a clear unavailable state instead
+            # so callers (like the KPI explain endpoint) can handle it gracefully.
             if not OPENAI_API_KEY:
                 return {
-                    "response": f"[⚠️ DEMO MODE] OPENAI_API_KEY not configured. "
-                               f"To enable: 1) Set a valid OPENAI_API_KEY in `.env`, 2) Upload a dataset to `/upload-dataset`, "
-                               f"3) Then ask: '{message}'",
+                    "response": "[⚠️ DEMO MODE] OPENAI_API_KEY not configured; AI explanations unavailable.",
+                    "info": "OPENAI_API_KEY not configured; AI explanations unavailable in demo mode.",
                     "sources": [],
                     "tokens_used": 0,
                 }
@@ -318,34 +321,34 @@ class RAGService:
                 lower_error = self.last_init_error.lower()
                 if "insufficient_quota" in lower_error or "quota" in lower_error:
                     return {
-                        "response": f"[⚠️ OPENAI QUOTA EXCEEDED] Your OpenAI key is configured, but the account has no remaining quota or billing access. Update billing or replace the key, then re-upload a dataset and retry: '{message}'",
+                        "response": "[⚠️ OPENAI QUOTA EXCEEDED] OpenAI is configured but the account quota is exceeded; AI explanations unavailable.",
+                        "info": "OpenAI quota exceeded; AI explanations unavailable.",
                         "sources": [],
                         "tokens_used": 0,
                     }
                 if "model_not_found" in lower_error or "does not exist" in lower_error:
                     return {
-                        "response": f"[⚠️ OPENAI MODEL ERROR] The configured model `{settings.OPENAI_MODEL}` is not available for this account. Update `OPENAI_MODEL` in `.env`, re-upload a dataset, and retry: '{message}'",
+                        "response": f"[⚠️ OPENAI MODEL ERROR] The configured model {settings.OPENAI_MODEL} is unavailable; AI explanations unavailable.",
+                        "info": f"Configured OpenAI model {settings.OPENAI_MODEL} is unavailable; AI explanations unavailable.",
                         "sources": [],
                         "tokens_used": 0,
                     }
                 return {
-                    "response": f"[⚠️ OPENAI INITIALIZATION ERROR] OpenAI is configured, but the client could not start: {self.last_init_error}. "
-                               f"This project requires a compatible dependency stack (`httpx<0.28`). Fix the environment, re-upload a dataset, and retry your question: '{message}'",
+                    "response": f"[⚠️ OPENAI INITIALIZATION ERROR] OpenAI client initialization failed: {self.last_init_error}",
+                    "info": f"OpenAI initialization error: {self.last_init_error}; AI explanations unavailable.",
                     "sources": [],
                     "tokens_used": 0,
                 }
             if not self.vectorstore:
                 return {
-                    "response": f"[📤 WAITING FOR DATA] No datasets uploaded yet. "
-                               f"To enable chatbot: 1) Upload a dataset (CSV/Excel/PDF), "
-                               f"2) System indexes it into FAISS, 3) Then ask questions about your data. "
-                               f"Your question: '{message}'",
+                    "response": "[📤 WAITING FOR DATA] No datasets uploaded yet; AI explanations unavailable until a dataset is uploaded.",
+                    "info": "No dataset indexed yet; AI explanations unavailable until a dataset is uploaded.",
                     "sources": [],
                     "tokens_used": 0,
                 }
             return {
-                "response": f"[⚠️ INITIALIZING] RAG chain loading... Please try again in a moment. "
-                           f"Question: '{message}'",
+                "response": "[⚠️ INITIALIZING] RAG chain initializing; AI explanations temporarily unavailable. Try again shortly.",
+                "info": "RAG chain initializing; AI explanations temporarily unavailable. Try again shortly.",
                 "sources": [],
                 "tokens_used": 0,
             }
@@ -363,8 +366,72 @@ class RAGService:
             }
         except Exception as e:
             logger.error(f"Query error: {e}")
+            if self.fallback_dataframe is not None or self.fallback_text is not None:
+                return self._fallback_answer(message)
             return {
                 "response": f"❌ Error processing query: {str(e)}. Please check logs.",
+                "sources": [],
+                "tokens_used": 0,
+            }
+
+    async def llm_query(self, prompt: str) -> Dict[str, Any]:
+        """Directly call the LLM (OpenAI) without requiring a FAISS/vectorstore chain.
+
+        Returns a dict matching the same shape used by `query` so callers can handle it.
+        """
+        # If API key missing, return demo message
+        if not OPENAI_API_KEY:
+            return {
+                "response": "[⚠️ DEMO MODE] OPENAI_API_KEY not configured; AI explanations unavailable.",
+                "info": "OPENAI_API_KEY not configured; AI explanations unavailable in demo mode.",
+                "sources": [],
+                "tokens_used": 0,
+            }
+
+        # If we previously recorded an init error, surface it specifically
+        if self.last_init_error:
+            lower_error = self.last_init_error.lower()
+            if "insufficient_quota" in lower_error or "quota" in lower_error:
+                return {
+                    "response": "[⚠️ OPENAI QUOTA EXCEEDED] OpenAI is configured but the account quota is exceeded; AI explanations unavailable.",
+                    "info": "OpenAI quota exceeded; AI explanations unavailable.",
+                    "sources": [],
+                    "tokens_used": 0,
+                }
+            return {
+                "response": f"[⚠️ OPENAI INITIALIZATION ERROR] OpenAI client initialization failed: {self.last_init_error}",
+                "info": f"OpenAI initialization error: {self.last_init_error}; AI explanations unavailable.",
+                "sources": [],
+                "tokens_used": 0,
+            }
+
+        try:
+            client = OpenAI(api_key=OPENAI_API_KEY)
+            resp = client.chat.completions.create(
+                model=settings.OPENAI_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=float(settings.OPENAI_TEMPERATURE),
+                max_tokens=int(settings.OPENAI_MAX_TOKENS),
+            )
+            text = None
+            if resp and hasattr(resp, "choices") and len(resp.choices) > 0:
+                text = getattr(resp.choices[0].message, "content", None) or getattr(resp.choices[0], "text", None)
+            return {"response": text or "I couldn't generate a response.", "sources": [], "tokens_used": getattr(resp, "usage", None)}
+        except Exception as e:
+            # Surface useful OpenAI errors without echoing user prompts
+            err = str(e)
+            self.last_init_error = err
+            lower = err.lower()
+            if "quota" in lower or "insufficient_quota" in lower:
+                return {
+                    "response": "[⚠️ OPENAI QUOTA EXCEEDED] OpenAI is configured but the account quota is exceeded; AI explanations unavailable.",
+                    "info": "OpenAI quota exceeded; AI explanations unavailable.",
+                    "sources": [],
+                    "tokens_used": 0,
+                }
+            return {
+                "response": f"[⚠️ OPENAI ERROR] {err}",
+                "info": f"OpenAI error: {err}",
                 "sources": [],
                 "tokens_used": 0,
             }

@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch, MagicMock
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from main import app
+from services.kpi_service import build_dashboard_payload, generate_kpis
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -111,6 +112,95 @@ class TestRoot:
         assert data["email"] == "visitor@gmail.com"
         assert data["username"] == "Visitor"
 
+    @pytest.mark.asyncio
+    async def test_kpi_explanation_works_with_dataframe_session(self, client):
+        from routers.dashboard import _session as dashboard_session
+        from routers import kpi_explain
+
+        dashboard_session.clear()
+        dashboard_session["df"] = pd.DataFrame({
+            "Region": ["North", "South", "North"],
+            "Revenue": [100, 80, 120],
+        })
+
+        with patch.object(kpi_explain.rag_service, "llm_query", new_callable=AsyncMock) as llm_mock:
+            llm_mock.return_value = {"response": "Revenue is driven by the North region."}
+            resp = await client.post(
+                "/kpi/explain",
+                json={"kpi_name": "Revenue", "measure_column": "Revenue", "aggregation": "sum", "top_n": 5},
+            )
+
+        assert resp.status_code == 200
+        payload = resp.json()
+        assert payload["explanation"] == "Revenue is driven by the North region."
+        assert payload["breakdown"]
+        assert payload["used_dimensions"]
+
+
+def test_profit_kpi_is_generated_only_when_revenue_and_cost_are_available():
+    df_with_cost = pd.DataFrame({
+        "Revenue": [1000.0, 1500.0],
+        "Cost": [400.0, 600.0],
+        "Region": ["North", "South"],
+    })
+    kpis_with_cost = generate_kpis(df_with_cost, domain="sales")
+    profit_kpis = [kpi for kpi in kpis_with_cost if "profit" in kpi["label"].lower()]
+
+    assert profit_kpis, "Expected a profit KPI when revenue and cost columns are available"
+    assert profit_kpis[0]["raw"] == 1500.0
+
+    df_without_cost = pd.DataFrame({
+        "Revenue": [1000.0, 1500.0],
+        "Region": ["North", "South"],
+    })
+    kpis_without_cost = generate_kpis(df_without_cost, domain="sales")
+    assert not any("profit" in kpi["label"].lower() for kpi in kpis_without_cost)
+
+
+def test_dashboard_payload_includes_category_charts_for_revenue_units_and_profit():
+    df = pd.DataFrame({
+        "Revenue": [1000.0, 1500.0, 800.0],
+        "Quantity": [10, 15, 8],
+        "Cost": [400.0, 600.0, 300.0],
+        "Category": ["A", "B", "A"],
+        "OrderDate": ["2024-01-01", "2024-01-02", "2024-01-03"],
+    })
+
+    payload = build_dashboard_payload(df)
+    chart_titles = {chart["title"] for chart in payload["dashboard_config"]["charts"]}
+
+    assert any("Revenue" in title and "Category" in title for title in chart_titles)
+    assert any("Units" in title and "Category" in title for title in chart_titles)
+    assert any("Profit" in title and "Category" in title for title in chart_titles)
+
+
+def test_dashboard_payload_includes_payment_method_distribution_chart():
+    df = pd.DataFrame({
+        "Revenue": [1000.0, 1500.0, 800.0],
+        "PaymentMethod": ["Card", "Cash", "Card"],
+        "OrderDate": ["2024-01-01", "2024-01-02", "2024-01-03"],
+    })
+
+    payload = build_dashboard_payload(df)
+    chart_titles = {chart["title"] for chart in payload["dashboard_config"]["charts"]}
+
+    assert any("Payment" in title and "Distribution" in title for title in chart_titles)
+
+
+def test_dashboard_payload_includes_salesperson_leaderboard():
+    df = pd.DataFrame({
+        "Revenue": [1200.0, 900.0, 1400.0],
+        "Salesperson": ["Alice", "Bob", "Alice"],
+        "OrderDate": ["2024-01-01", "2024-01-02", "2024-01-03"],
+    })
+
+    payload = build_dashboard_payload(df)
+    leaderboard = payload.get("leaderboard")
+
+    assert leaderboard is not None
+    assert leaderboard[0]["name"] == "Alice"
+    assert leaderboard[0]["value"] >= leaderboard[1]["value"]
+
 
 # ─────────────────────────────────────────────────────────────────
 # Data Cleaning
@@ -149,6 +239,36 @@ class TestDataCleaner:
         assert data["nulls_filled"] >= 1
         assert "summary" in data
         assert data["rows_after"] <= data["rows_before"]
+
+    @pytest.mark.asyncio
+    async def test_process_dataset_file_indexes_cleaned_dataset_for_chat(self, tmp_path):
+        from services.pipeline_service import process_dataset_file
+
+        df = pd.DataFrame({"Revenue": [100, 200], "Region": ["North", "South"]})
+        cleaned_path = tmp_path / "sales_cleaned.xlsx"
+        df.to_excel(cleaned_path, index=False, engine="openpyxl")
+
+        with patch("services.pipeline_service.clean_dataset", new_callable=AsyncMock) as clean_mock, \
+             patch("services.pipeline_service.validate_dataset", return_value={"quality_score": 100}), \
+             patch("services.pipeline_service.build_dashboard_payload", return_value={"kpis": []}), \
+             patch("services.pipeline_service.generate_pbix", return_value=str(tmp_path / "dashboard.xlsx")), \
+             patch("services.pipeline_service.rag_service.index_document", new_callable=AsyncMock) as index_mock:
+            clean_mock.return_value = {
+                "dataframe": df,
+                "rows_before": 2,
+                "rows_after": 2,
+                "duplicates_removed": 0,
+                "nulls_filled": 0,
+                "columns_with_missing_before_cleaning": 0,
+                "missing_values_before_cleaning": 0,
+            }
+
+            await process_dataset_file(str(cleaned_path), ".xlsx", "sales.xlsx")
+
+        index_mock.assert_awaited_once()
+        assert index_mock.await_args.args[0].endswith("_cleaned.xlsx")
+        assert index_mock.await_args.args[1] == "sales.xlsx"
+        assert index_mock.await_args.args[2] == ".xlsx"
 
     @pytest.mark.asyncio
     async def test_clean_csv_when_ai_suggestions_fail(self, client, sample_csv):
@@ -326,9 +446,7 @@ class TestChat:
     async def test_upload_dataset_falls_back_to_local_analysis(self, client, sample_csv):
         from routers.chat import rag_service
 
-        rag_service.vectorstore = None
-        rag_service.chain = None
-        rag_service.last_init_error = "quota exceeded"
+        rag_service.embeddings = None
         rag_service.fallback_dataframe = None
         rag_service.memory.clear()
 
@@ -468,6 +586,20 @@ class TestKPIService:
         assert len(kpis) >= 1
         labels = [k["label"] for k in kpis]
         assert any("Revenue" in l or "revenue" in l.lower() for l in labels)
+
+    def test_identifier_like_columns_are_not_summed_as_currency(self):
+        import pandas as pd
+        from services.kpi_service import generate_kpis
+
+        df = pd.DataFrame({
+            "release_year": [2019, 2020, 2021, 2022],
+            "title_id": [101, 102, 103, 104],
+            "revenue": [1000, 2000, 1500, 3000],
+        })
+        kpis = generate_kpis(df)
+        labels = [k["name"] for k in kpis]
+        assert not any(label == "Total Release Year" for label in labels)
+        assert not any(label == "Total Title Id" for label in labels)
 
     def test_kpi_values_are_formatted(self):
         import pandas as pd

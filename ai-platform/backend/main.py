@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from config import settings, ensure_dirs
 from database.db import ensure_visitor_schema
-from routers import chat, data_cleaner, er_extractor, s2t_validator, dashboard, jobs, auto_process, visitor
+from routers import chat, data_cleaner, er_extractor, s2t_validator, dashboard, jobs, auto_process, visitor, kpi_explain
 
 logging.basicConfig(
     level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
@@ -79,6 +79,7 @@ app.include_router(dashboard.router, tags=["BI Dashboard"])
 app.include_router(auto_process.router, tags=["Auto Processing Pipeline"])
 app.include_router(visitor.router, tags=["Visitor Gate"])
 app.include_router(jobs.router)
+app.include_router(kpi_explain.router, tags=["KPI Explanation"])
 
 
 @app.get("/", tags=["System"])

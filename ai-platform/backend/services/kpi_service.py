@@ -255,6 +255,49 @@ def _resolve_measure_aggregation(value_col: Optional[str], df: pd.DataFrame) -> 
     return "sum"
 
 
+def _is_year_like_series(series: pd.Series) -> bool:
+    if series.empty:
+        return False
+    if pd.api.types.is_numeric_dtype(series):
+        numeric = pd.to_numeric(series.astype(str).str.replace(",", ""), errors="coerce")
+        if numeric.notna().sum() == 0:
+            return False
+        numeric = numeric.dropna()
+        if numeric.empty:
+            return False
+        return bool((numeric.between(1900, 2100)).all() and numeric.nunique(dropna=True) <= 50)
+    return False
+
+
+def _column_semantics_match(column_name: str, series: pd.Series, label: str, schema: Dict[str, Any]) -> tuple[bool, str]:
+    lower_name = _normalize_column_name(column_name)
+    if not lower_name:
+        return True, "Selected because this column is usable for a KPI."
+
+    if column_name in schema.get("id_columns", []) or any(token in lower_name for token in ID_NAME_PATTERNS) or any(token in lower_name for token in DATE_PART_NAME_PATTERNS):
+        if "total" in label.lower() or "$" in label or "sum" in label.lower() or "currency" in label.lower():
+            return False, "Shown as a range because this column is an identifier or date part, not a monetary sum."
+
+    if _is_year_like_series(series):
+        if "total" in label.lower() or "$" in label or "sum" in label.lower() or "currency" in label.lower():
+            return False, "Shown as a range because this column represents years, not a monetary sum."
+
+    if any(token in lower_name for token in ["year", "week", "month", "quarter", "day"]) and not any(token in lower_name for token in ["price", "cost", "revenue", "sales", "amount", "value", "profit"]):
+        if "total" in label.lower() or "$" in label or "sum" in label.lower() or "currency" in label.lower():
+            return False, "Shown as a range because this column is a time dimension, not a monetary sum."
+
+    if pd.api.types.is_numeric_dtype(series):
+        if any(token in lower_name for token in ["id", "code", "number", "reference", "key", "uid", "uuid"]) and not any(token in lower_name for token in ["amount", "price", "cost", "revenue", "sales", "profit", "value"]):
+            if "total" in label.lower() or "$" in label or "sum" in label.lower() or "currency" in label.lower():
+                return False, "Shown as a range because this column is an identifier, not a monetary measure."
+
+    if any(token in lower_name for token in ["profit", "revenue", "sales", "amount", "value", "income", "gmv", "cost", "expense", "spend", "budget", "salary", "wage", "commission"]):
+        if "total" in label.lower() or "$" in label or "sum" in label.lower() or "currency" in label.lower():
+            return True, "Selected because this column represents a monetary or value-based measure."
+
+    return True, "Selected because this column is a usable numeric measure."
+
+
 def _find_primary_key_column(df: pd.DataFrame, schema: Optional[Dict[str, Any]] = None) -> Optional[str]:
     schema = schema or detect_schema(df)
     candidates = []
@@ -706,8 +749,9 @@ def generate_insights(
         if dist:
             leader = dist[0]
             share = (leader["value"] / max(len(df), 1)) * 100
+            label = status_col.replace("_", " ").title()
             insights.append(
-                f"Status is dominated by '{leader['name']}' at {share:.1f}% of records, indicating the current operational mix."
+                f"{label} is dominated by '{leader['name']}' at {share:.1f}% of records, indicating the current operational mix."
             )
 
     if value_col and pd.api.types.is_numeric_dtype(df[value_col]):
@@ -793,6 +837,8 @@ def generate_kpis(
     status_col = _find_best_column(df, STATUS_PATTERNS)
     category_col = _find_best_column(df, CATEGORY_PATTERNS)
     campaign_col = _find_best_column(df, MARKETING_PATTERNS)
+    revenue_col = _find_best_column(df, REVENUE_PATTERNS, prefer_numeric=True)
+    cost_col = _find_best_column(df, COST_PATTERNS, prefer_numeric=True)
 
     column_classification = {
         col: classify_measure_column(col, df[col].dropna().head(100))
@@ -828,7 +874,7 @@ def generate_kpis(
 
     kpis: List[Dict[str, Any]] = []
 
-    def add_kpi(name: str, raw: Any, *, kind: str, formula: str, change: Optional[float] = None, icon: str = "BarChart3", color: str = "cyan", confidence: Optional[str] = None):
+    def add_kpi(name: str, raw: Any, *, kind: str, formula: str, change: Optional[float] = None, icon: str = "BarChart3", color: str = "cyan", confidence: Optional[str] = None, reason: Optional[str] = None, measure_column: Optional[str] = None, aggregation: Optional[str] = None):
         item = {
             "name": name,
             "label": name,
@@ -841,6 +887,11 @@ def generate_kpis(
         }
         if confidence:
             item["confidence"] = confidence
+        if reason:
+            item["reason"] = reason
+        # Attach measure metadata so explain endpoints can compute correct breakdowns
+        item["measure_column"] = measure_column
+        item["aggregation"] = aggregation
         kpis.append(item)
 
     def inspect_percentage(raw: float) -> Optional[str]:
@@ -856,6 +907,9 @@ def generate_kpis(
             if not pd.api.types.is_numeric_dtype(df[col]):
                 continue
             total = float(pd.to_numeric(df[col], errors="coerce").sum())
+            is_valid, reason = _column_semantics_match(col, df[col], f"Total {col.replace('_', ' ').title()}", schema)
+            if not is_valid:
+                continue
             add_kpi(
                 f"Total {col.replace('_', ' ').title()}",
                 total,
@@ -863,6 +917,9 @@ def generate_kpis(
                 formula=f"SUM({col})",
                 icon="DollarSign",
                 color="cyan",
+                reason=reason,
+                measure_column=col,
+                aggregation="sum",
             )
 
     def build_percentage_kpis(cols: List[str]):
@@ -882,6 +939,9 @@ def generate_kpis(
                     icon="Target",
                     color="emerald",
                     confidence=inspect_percentage(pct),
+                    reason="Selected because this ratio compares two value-based measures.",
+                    measure_column=weighted.get("numerator"),
+                    aggregation="sum",
                 )
             else:
                 avg_pct = float(pd.to_numeric(df[col], errors="coerce").mean())
@@ -893,6 +953,9 @@ def generate_kpis(
                     icon="Target",
                     color="purple",
                     confidence=inspect_percentage(avg_pct),
+                    reason="Selected because this percentage-like measure is averaged across the dataset.",
+                    measure_column=col,
+                    aggregation="mean",
                 )
 
     add_kpi(
@@ -902,10 +965,32 @@ def generate_kpis(
         formula=f"DISTINCTCOUNT({primary_key_col})" if primary_key_col else "COUNTROWS(dataset)",
         icon="Database",
         color="blue",
+        reason="Selected because this reflects the overall record count in the dataset.",
+        measure_column=None,
+        aggregation="count",
     )
 
     build_currency_kpis([col for col in currency_cols if col not in rate_cols])
     build_percentage_kpis(percentage_cols)
+
+    if revenue_col and cost_col and revenue_col != cost_col:
+        revenue_total = float(pd.to_numeric(df[revenue_col], errors="coerce").sum())
+        cost_total = float(pd.to_numeric(df[cost_col], errors="coerce").sum())
+        if pd.notna(revenue_total) and pd.notna(cost_total):
+            profit_total = revenue_total - cost_total
+            is_valid, reason = _column_semantics_match(cost_col, df[cost_col], "Total Cost", schema)
+            if is_valid:
+                add_kpi(
+                    "Total Profit",
+                    profit_total,
+                    kind="currency",
+                    formula=f"SUM({revenue_col}) - SUM({cost_col})",
+                    icon="DollarSign",
+                    color="amber",
+                    reason=reason,
+                    measure_column=revenue_col,
+                    aggregation="sum",
+                )
 
     for rate_col in rate_cols:
         if not pd.api.types.is_numeric_dtype(df[rate_col]):
@@ -920,24 +1005,32 @@ def generate_kpis(
             formula=f"AVG({rate_col})",
             icon="Target",
             color="purple",
+            measure_column=rate_col,
+            aggregation="mean",
         )
 
     if count_cols:
         quantity_col = next((col for col in count_cols if any(token in col.lower() for token in QUANTITY_PATTERNS)), count_cols[0])
         quantity_total = float(pd.to_numeric(df[quantity_col], errors="coerce").sum())
-        add_kpi(
-            "Total Units / Quantity Sold",
-            quantity_total,
-            kind="integer",
-            formula=f"SUM({quantity_col})",
-            icon="ShoppingCart",
-            color="blue",
-        )
+        is_valid, reason = _column_semantics_match(quantity_col, df[quantity_col], "Total Units / Quantity Sold", schema)
+        if is_valid:
+            add_kpi(
+                "Total Units / Quantity Sold",
+                quantity_total,
+                kind="integer",
+                formula=f"SUM({quantity_col})",
+                icon="ShoppingCart",
+                color="blue",
+                reason=reason,
+                measure_column=quantity_col,
+                aggregation="sum",
+            )
 
     if primary_measure_col and schema["numeric_columns"]:
         primary_measure_total = float(pd.to_numeric(df[primary_measure_col], errors="coerce").sum())
         if primary_measure_total:
             avg_transaction = primary_measure_total / max(transaction_count, 1)
+            is_valid, reason = _column_semantics_match(primary_measure_col, df[primary_measure_col], "Average Value per Transaction", schema)
             add_kpi(
                 "Average Value per Transaction",
                 avg_transaction,
@@ -945,6 +1038,9 @@ def generate_kpis(
                 formula=f"SUM({primary_measure_col}) / DISTINCTCOUNT({primary_key_col})" if primary_key_col else f"SUM({primary_measure_col}) / {len(df)}",
                 icon="TrendingUp",
                 color="purple",
+                reason=reason if is_valid else "Shown as a range because this column is not a suitable monetary measure.",
+                measure_column=primary_measure_col,
+                aggregation="mean",
             )
 
     if customer_col:
@@ -955,20 +1051,28 @@ def generate_kpis(
             formula=f"DISTINCTCOUNT({customer_col})",
             icon="ShoppingCart",
             color="blue",
+            reason="Selected because this captures the number of distinct entities in the dataset.",
+            measure_column=None,
+            aggregation="count",
         )
 
     if primary_measure_col and pd.api.types.is_numeric_dtype(df[primary_measure_col]):
         discount_col = next((col for col in schema["numeric_columns"] if any(token in col.lower() for token in DISCOUNT_PATTERNS) and pd.api.types.is_numeric_dtype(df[col])), None)
         if discount_col:
             discount_total = float(pd.to_numeric(df[discount_col], errors="coerce").sum())
-            add_kpi(
-                "Total Discount Given",
-                discount_total,
-                kind="currency",
-                formula=f"SUM({discount_col})",
-                icon="DollarSign",
-                color="emerald",
-            )
+            is_valid, reason = _column_semantics_match(discount_col, df[discount_col], "Total Discount Given", schema)
+            if is_valid:
+                add_kpi(
+                    "Total Discount Given",
+                    discount_total,
+                    kind="currency",
+                    formula=f"SUM({discount_col})",
+                    icon="DollarSign",
+                    color="emerald",
+                    reason=reason,
+                    measure_column=discount_col,
+                    aggregation="sum",
+                )
             primary_total = float(pd.to_numeric(df[primary_measure_col], errors="coerce").sum())
             if primary_total:
                 add_kpi(
@@ -978,6 +1082,8 @@ def generate_kpis(
                     formula=f"SUM({discount_col}) / SUM({primary_measure_col}) * 100",
                     icon="Target",
                     color="emerald",
+                    measure_column=discount_col,
+                    aggregation="sum",
                 )
 
         discount_rate_col = next((col for col in percentage_cols if any(token in col.lower() for token in DISCOUNT_PATTERNS + ["rebate", "coupon", "promo"])) , None)
@@ -989,6 +1095,8 @@ def generate_kpis(
                 formula=f"AVG({discount_rate_col})",
                 icon="Target",
                 color="purple",
+                measure_column=discount_rate_col,
+                aggregation="mean",
             )
 
     if domain == "sales" and primary_key_col and currency_cols:
@@ -999,6 +1107,9 @@ def generate_kpis(
             formula=f"DISTINCTCOUNT({primary_key_col})",
             icon="ShoppingCart",
             color="blue",
+            reason="Selected because this reflects the count of discrete orders or transactions.",
+            measure_column=None,
+            aggregation="count",
         )
 
     if primary_measure_col:
@@ -1020,6 +1131,8 @@ def generate_kpis(
                         formula=f"SUM({primary_measure_col}) by month",
                         icon="Calendar",
                         color="blue",
+                        measure_column=primary_measure_col,
+                        aggregation="sum",
                     )
 
     if primary_measure_col:
@@ -1040,6 +1153,8 @@ def generate_kpis(
                     formula=f"SUM(top 20% {concentration_dim}) / SUM({primary_measure_col}) * 100",
                     icon="Target",
                     color="purple",
+                    measure_column=primary_measure_col,
+                    aggregation="sum",
                 )
 
     entity_col = next((col for col in [customer_col, product_col, region_col, category_col] if col and col != primary_measure_col and df[col].nunique(dropna=True) >= 3), None)
@@ -1061,6 +1176,8 @@ def generate_kpis(
                     formula=f"Measure share by {entity_col} frequency",
                     icon="Activity",
                     color="blue",
+                    measure_column=primary_measure_col,
+                    aggregation="sum",
                 )
 
     total_cells = len(df) * len(df.columns)
@@ -1073,6 +1190,8 @@ def generate_kpis(
         formula="Non-null cells / Total cells * 100",
         icon="Database",
         color="emerald",
+        measure_column=None,
+        aggregation=None,
     )
 
     for kpi in kpis:
@@ -1097,6 +1216,9 @@ def build_suggested_charts(
         if col != value_col and col != date_col and col not in schema["id_columns"]
     ]
     comparison_col = _find_best_column(df, PRODUCT_PATTERNS + CATEGORY_PATTERNS + REGION_PATTERNS + CUSTOMER_PATTERNS) or (categorical_columns[0] if categorical_columns else None)
+    category_col = _find_best_column(df, CATEGORY_PATTERNS) or comparison_col
+    quantity_col = _find_best_column(df, QUANTITY_PATTERNS, prefer_numeric=True) or next((col for col in schema["numeric_columns"] if classify_measure_column(col, df[col].dropna().head(100)) == "count"), None)
+    cost_col = _find_best_column(df, COST_PATTERNS, prefer_numeric=True) or next((col for col in schema["numeric_columns"] if any(token in col.lower() for token in COST_PATTERNS) and pd.api.types.is_numeric_dtype(df[col])), None)
     donut_col = next((col for col in categorical_columns if 3 <= df[col].nunique(dropna=True) <= 8), None) or comparison_col
     top_item_col = next((col for col in categorical_columns if df[col].nunique(dropna=True) >= 5), None) or comparison_col
     discount_col = next((col for col in schema["numeric_columns"] if any(token in col.lower() for token in DISCOUNT_PATTERNS) and pd.api.types.is_numeric_dtype(df[col])), None)
@@ -1132,6 +1254,77 @@ def build_suggested_charts(
                 "data": _aggregate_dimension(df, comparison_col, value_col),
             }
         )
+
+    if value_col and category_col and category_col != value_col:
+        category_revenue = _aggregate_dimension(df, category_col, value_col, limit=10)
+        if category_revenue:
+            charts.append(
+                {
+                    "id": "revenue_by_category",
+                    "type": "horizontal-bar",
+                    "title": f"Revenue by {category_col.replace('_', ' ').title()}",
+                    "x_axis": category_col,
+                    "y_axis": value_col,
+                    "aggregation": "sum",
+                    "formula": f"SUM({value_col}) by {category_col}",
+                    "data": category_revenue,
+                }
+            )
+
+    if quantity_col and category_col and category_col != quantity_col:
+        category_units = _aggregate_dimension(df, category_col, quantity_col, limit=10)
+        if category_units:
+            charts.append(
+                {
+                    "id": "units_by_category",
+                    "type": "horizontal-bar",
+                    "title": f"Units by {category_col.replace('_', ' ').title()}",
+                    "x_axis": category_col,
+                    "y_axis": quantity_col,
+                    "aggregation": "sum",
+                    "formula": f"SUM({quantity_col}) by {category_col}",
+                    "data": category_units,
+                }
+            )
+
+    if value_col and category_col and cost_col and cost_col != value_col and cost_col != category_col:
+        profit_by_category = []
+        category_data = df[[category_col, value_col, cost_col]].copy()
+        category_data = category_data.dropna(subset=[category_col])
+        if not category_data.empty:
+            category_data["profit"] = pd.to_numeric(category_data[value_col], errors="coerce") - pd.to_numeric(category_data[cost_col], errors="coerce")
+            grouped = category_data.groupby(category_col)["profit"].sum().sort_values(ascending=False).head(10)
+            profit_by_category = [{"name": str(name), "value": float(val)} for name, val in grouped.items()]
+        if profit_by_category:
+            charts.append(
+                {
+                    "id": "profit_by_category",
+                    "type": "horizontal-bar",
+                    "title": f"Profit by {category_col.replace('_', ' ').title()}",
+                    "x_axis": category_col,
+                    "y_axis": "profit",
+                    "aggregation": "sum",
+                    "formula": f"SUM({value_col} - {cost_col}) by {category_col}",
+                    "data": profit_by_category,
+                }
+            )
+
+    payment_method_col = next((col for col in ["payment_method", "payment", "paymenttype", "method", "payment_mode"] if col in df.columns), None)
+    if payment_method_col:
+        payment_data = _aggregate_dimension(df, payment_method_col, value_col if value_col and payment_method_col != value_col else None, limit=10)
+        if payment_data:
+            charts.append(
+                {
+                    "id": "payment_method_distribution",
+                    "type": "donut",
+                    "title": f"{payment_method_col.replace('_', ' ').title()} Distribution",
+                    "x_axis": payment_method_col,
+                    "y_axis": value_col or "record_count",
+                    "aggregation": agg_mode if value_col and payment_method_col != value_col else "count",
+                    "formula": f"{agg_mode.upper()}({value_col}) by {payment_method_col}" if value_col else f"COUNTROWS() by {payment_method_col}",
+                    "data": payment_data,
+                }
+            )
 
     if donut_col:
         charts.append(
@@ -1303,6 +1496,15 @@ def build_dashboard_payload(df: pd.DataFrame) -> Dict[str, Any]:
     time_intelligence = compute_time_intelligence(df, date_col, value_col, kind="currency" if value_col else "integer")
     charts = build_suggested_charts(df, schema, domain)
 
+    leaderboard_col = _find_best_column(df, ["salesperson", "rep", "seller", "agent", "employee", "owner"])
+    leaderboard = []
+    if leaderboard_col and pd.api.types.is_numeric_dtype(df[value_col]) if value_col else False:
+        pass
+
+    if leaderboard_col and value_col and pd.api.types.is_numeric_dtype(df[value_col]):
+        grouped = df.dropna(subset=[leaderboard_col, value_col]).groupby(leaderboard_col)[value_col].sum().sort_values(ascending=False).head(10)
+        leaderboard = [{"name": str(name), "value": float(val)} for name, val in grouped.items()]
+
     preferred_filters: List[Dict[str, Any]] = []
     if date_col:
         preferred_filters.append({"field": date_col, "type": "date_range", "label": date_col.replace("_", " ").title(), "drilldown": ["Year", "Quarter", "Month", "Day"]})
@@ -1326,6 +1528,22 @@ def build_dashboard_payload(df: pd.DataFrame) -> Dict[str, Any]:
         totals["Total Amount"] = float(df[value_col].sum())
 
     insights = generate_insights(df, schema, domain, kpis, charts)
+    computed_insights = []
+    if kpis:
+        top_kpi = max(kpis, key=lambda item: float(item.get("raw", 0)) if isinstance(item.get("raw"), (int, float)) else 0)
+        computed_insights.append({
+            "title": "Primary KPI focus",
+            "summary": f"{top_kpi['label']} is the strongest headline metric at {top_kpi['value']}.",
+        })
+    if charts:
+        chart_summary = next((chart for chart in charts if chart.get("title") and "Category" in chart.get("title", "")), None)
+        if chart_summary:
+            computed_insights.append({
+                "title": "Category momentum",
+                "summary": f"The {chart_summary['title']} view highlights the most influential categories in the current slice.",
+            })
+    if not computed_insights:
+        computed_insights = [{"title": "Dashboard summary", "summary": "The current view is ready for deeper analysis."}]
     top_level_charts = [
         {
             "type": chart["type"],
@@ -1369,7 +1587,9 @@ def build_dashboard_payload(df: pd.DataFrame) -> Dict[str, Any]:
         "kpis": kpis,
         "charts": top_level_charts,
         "filters": preferred_filters,
+        "leaderboard": leaderboard,
         "insights": insights,
+        "ai_insights": computed_insights,
         "schema": schema,
         "data_model": data_model,
         "time_intelligence": time_intelligence,

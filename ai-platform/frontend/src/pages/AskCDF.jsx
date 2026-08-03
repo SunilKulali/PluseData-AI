@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect } from "react";
-import { Send, Brain, Upload, Paperclip, Bot, User, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { Send, Brain, Upload, Bot, User, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import { getApiUrl } from "../utils/api";
+import { loadLastProcessedDataset } from "../utils/lastDataset";
 
 const INITIAL_MESSAGES = [
   {
     role: "assistant",
-    content: "🤖 Hello! I'm your AI Data Analyst powered by GPT-4 + RAG.\n\n📚 **How it works:**\n1. Upload a dataset (CSV, Excel, JSON, PDF, TXT)\n2. I'll index it into FAISS vector store\n3. Ask me anything about your data — answers grounded ONLY in your data, no hallucinations!",
+    content: "🤖 Hello! I'm your AI Data Analyst powered by GPT-4 + RAG.\n\n📚 **How it works:**\n1. Process a dataset through Quick Start first\n2. I'll use the most recently processed dataset automatically\n3. Ask me anything about your data — answers grounded ONLY in your data, no hallucinations!",
     time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
   },
 ];
@@ -17,12 +18,33 @@ export default function AskCDF() {
   const [uploadedFile, setUploadedFile] = useState(null);
   const [indexing, setIndexing] = useState(false);
   const [uploadError, setUploadError] = useState(null);
+  const [activeDataset, setActiveDataset] = useState(() => loadLastProcessedDataset());
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  useEffect(() => {
+    const persistedDataset = loadLastProcessedDataset();
+    setActiveDataset(persistedDataset);
+
+    if (persistedDataset?.filename) {
+      setMessages((prev) => {
+        const alreadyHasStatus = prev.some((msg) => msg.content.includes("using your most recently processed dataset"));
+        if (alreadyHasStatus) return prev;
+        return [
+          ...prev,
+          {
+            role: "assistant",
+            content: `✅ I'm using your most recently processed dataset: **${persistedDataset.filename}**. Ask me anything about it.`,
+            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ];
+      });
+    }
+  }, []);
 
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
@@ -83,7 +105,7 @@ export default function AskCDF() {
   };
 
   const handleSend = async () => {
-    if (!input.trim() || loading) return;
+    if (!input.trim() || loading || !activeDataset?.filename) return;
     const userQuestion = input.trim();
     const userMsg = { role: "user", content: userQuestion, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) };
     setMessages(prev => [...prev, userMsg]);
@@ -127,7 +149,7 @@ export default function AskCDF() {
           <h1 className="text-2xl font-bold bg-gradient-to-r from-cyan-300 to-blue-400 bg-clip-text text-transparent flex items-center gap-3">
             <Brain size={28} className="text-cyan-400" /> Ask Anything
           </h1>
-          <p className="text-white/50 text-sm mt-2">GPT-4 + FAISS RAG • Grounded answers from your data</p>
+          <p className="text-white/50 text-sm mt-2">{activeDataset?.filename ? `GPT-4 + FAISS RAG • Using ${activeDataset.filename}` : "GPT-4 + FAISS RAG • Process a dataset first"}</p>
         </div>
         <button
           onClick={() => fileRef.current?.click()}
@@ -225,23 +247,18 @@ export default function AskCDF() {
 
       {/* Input Area */}
       <div className="border-t border-white/10 bg-gradient-to-t from-black/40 to-transparent p-4">
-        <div className="flex gap-3 bg-gradient-to-r from-white/[0.08] to-white/[0.05] border border-white/20 rounded-2xl p-4 backdrop-blur-md hover:border-white/40 focus-within:border-cyan-500/60 focus-within:bg-white/[0.12] transition-all shadow-lg">
-          <button 
-            className="p-2.5 rounded-lg text-white/50 hover:text-cyan-300 hover:bg-cyan-500/10 transition-all flex-shrink-0" 
-            title="Attach file"
-          >
-            <Paperclip size={18} />
-          </button>
+        <div className={`flex gap-3 rounded-2xl p-4 backdrop-blur-md transition-all shadow-lg ${activeDataset?.filename ? "bg-gradient-to-r from-white/[0.08] to-white/[0.05] border border-white/20 hover:border-white/40 focus-within:border-cyan-500/60 focus-within:bg-white/[0.12]" : "bg-white/[0.04] border border-white/10 opacity-70"}`}>
           <input
             value={input}
             onChange={e => setInput(e.target.value)}
             onKeyDown={e => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), handleSend())}
-            placeholder="Ask about your dataset... e.g., 'What is the total revenue by region?'"
-            className="flex-1 bg-transparent text-sm text-white placeholder-white/40 outline-none font-medium"
+            placeholder={activeDataset?.filename ? "Ask about your dataset... e.g., 'What is the total revenue by region?'" : "Process a dataset first via Quick Start, then ask questions here"}
+            className="flex-1 bg-transparent text-sm text-white placeholder-white/40 outline-none font-medium disabled:cursor-not-allowed"
+            disabled={!activeDataset?.filename}
           />
           <button
             onClick={handleSend}
-            disabled={!input.trim() || loading}
+            disabled={!input.trim() || loading || !activeDataset?.filename}
             className="px-4 py-2.5 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-500 text-white font-semibold hover:from-cyan-400 hover:to-blue-400 disabled:from-white/20 disabled:to-white/10 disabled:text-white/40 disabled:cursor-not-allowed transition-all flex items-center gap-2 flex-shrink-0 shadow-md hover:shadow-lg hover:shadow-cyan-500/30"
             title="Send message (Enter)"
           >
@@ -249,7 +266,7 @@ export default function AskCDF() {
             <span className="hidden sm:inline">Send</span>
           </button>
         </div>
-        <p className="text-[11px] text-white/30 mt-2 px-2">Press Enter or click Send • Shift+Enter for new line</p>
+        <p className="text-[11px] text-white/30 mt-2 px-2">{activeDataset?.filename ? "Press Enter or click Send • Shift+Enter for new line" : "Process a dataset first via Quick Start, then come back here to ask questions about it"}</p>
       </div>
     </div>
   );
